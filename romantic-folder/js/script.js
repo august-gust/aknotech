@@ -1,7 +1,6 @@
 (() => {
   const $ = s => document.querySelector(s);
-  const body = document.body, stage = $('.stage'), rig = $('.rig'), letter = $('.letter'), dock = $('.dock'), fx = $('.fx'), toastEl = $('.toast');
-  const paperBtn = $('#paper'), hit = $('.hit');
+  const body = document.body, stage = $('.stage'), rig = $('.rig'), letter = $('.letter'), fx = $('.fx'), hit = $('.hit');
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -13,28 +12,20 @@
     rig: rig, cover: $('.cover'), letter: letter, top: $('.flap-top'), bottom: $('.flap-bottom'),
   };
   const now = {};
-  const live = new Set();
   const css = p => `translate3d(${p.x}px,${p.y}px,${p.z}px) rotateX(${p.rx}deg) rotateY(${p.ry}deg) rotateZ(${p.rz}deg) scale(${p.s})`;
 
-  function play(el, frames, opts) {
-    const a = el.animate(frames, opts);
-    live.add(a);
-    a.finished.catch(() => {}).then(() => live.delete(a));    // บางชิ้นเล่นคู่ขนานโดยไม่มีใคร await จึงต้องรับ AbortError ไว้ตรงนี้
-    return a.finished;
-  }
   function move(name, to, ms = 0, ease = inOut, extra = () => ({})) {
     const from = now[name] || REST, end = now[name] = { ...REST, ...to };
     parts[name].style.transform = css(end);
     if (!ms || calm.matches) return;
     const n = Math.ceil(ms / 24);
-    return play(parts[name], Array.from({ length: n + 1 }, (_, i) => {
+    return parts[name].animate(Array.from({ length: n + 1 }, (_, i) => {
       const t = i / n, e = ease(t), add = extra(t), p = {};
       for (const k in REST) p[k] = from[k] + (end[k] - from[k]) * e + (add[k] || 0);
       return { transform: css(p) };
-    }), { duration: ms });
+    }), { duration: ms }).finished;
   }
-  // ใช้แอนิเมชันเปล่าแทน setTimeout เพื่อให้ปุ่ม "เริ่มใหม่" ยกเลิกได้ด้วย
-  const wait = ms => calm.matches ? null : play(stage, [{ opacity: 1 }, { opacity: 1 }], ms);
+  const wait = ms => new Promise(r => setTimeout(r, calm.matches ? 0 : ms));
 
   const inOut = t => t < .5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2;
   const out = t => 1 - (1 - t) ** 3;
@@ -46,20 +37,23 @@
 
   /* ---------- ท่าต่าง ๆ คำนวณจากขนาดจอจริง ---------- */
   function poses() {
-    const vw = document.documentElement.clientWidth, free = innerHeight - dock.offsetHeight;
+    const vw = document.documentElement.clientWidth, vh = innerHeight;
     const u = rig.offsetWidth / 300, cx = rig.offsetLeft + 150 * u, cy = rig.offsetTop + 102 * u;
     const LW = letter.offsetWidth, LH = letter.offsetHeight;
     const mid = 89 * u;                                   // กึ่งกลางของแฟ้มตอนกางออก วัดจากกึ่งกลางแฟ้มตอนปิด
-    const k = Math.min(1.14, (free - 28) / (434 * u), (vw - 20) / (300 * u));
+    const k = Math.min(1.14, (vh - 28) / (434 * u), (vw - 20) / (300 * u));
     const s = Math.min(248 * u / LW, 146 * u / (LH / 3)), h = LH / 3 * s;
-    const tilt = -10, rad = tilt * Math.PI / 180, readY = Math.max(24 + LH / 2, free / 2), z = 24;
+    // ตอนอ่าน แฟ้มวางเอียงอยู่ใต้จดหมายและโผล่ขอบล่างออกมา peek px ให้แตะเก็บได้
+    const tilt = -6, rad = tilt * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad), z = 24, peek = Math.min(64, 58 * u);
+    const readY = Math.max(24 + LH / 2, (vh - peek) / 2);
+    const rigX = mid * k * sin, rigY = LH / 2 + peek - (217 * u + mid) * k * cos;   // เทียบกับกึ่งกลางจดหมาย
     return {
-      u, pageHeight: readY + LH / 2 + dock.offsetHeight + 20,
-      rigOpen: { x: vw / 2 - cx, y: free / 2 - mid * k - cy, rx: 13, s: k },
-      rigRead: { x: vw / 2 + mid * k * Math.sin(rad) - cx, y: readY - mid * k * Math.cos(rad) - cy, rz: tilt, s: k },
+      u, pageHeight: readY + LH / 2 + peek + 28,
+      rigOpen: { x: vw / 2 - cx, y: vh / 2 - mid * k - cy, rx: 13, s: k },
+      rigRead: { x: vw / 2 + rigX - cx, y: readY + rigY - cy, rz: tilt, s: k },
       tucked: { y: -70 * u + h / 2, z: 3, s },
       drawn: { y: -h / 2 - 46 * u, z: 5, rz: 2.5, s },
-      read: { y: mid, z, rz: -tilt, s: (1400 - z * k) / 1400 / k },
+      read: { x: -(rigX * cos + rigY * sin) / k, y: (rigX * sin - rigY * cos) / k, z, rz: -tilt, s: (1400 - z * k) / 1400 / k },
     };
   }
   const SHUT = { z: 12 }, OPEN = { z: 12, rx: -180 }, TOP = { z: 1.2, rx: -180 }, BOTTOM = { z: .6, rx: 180 };
@@ -82,7 +76,7 @@
   }
   function setState(s) {
     body.dataset.state = s;
-    paperBtn.textContent = s === 'letter' ? 'เก็บกระดาษเข้าแฟ้ม' : 'หยิบกระดาษออกมา';
+    hit.setAttribute('aria-label', s === 'desk' ? 'เปิดแฟ้ม ปีใหม่แล้ววนะ ♡' : 'หยิบจดหมายออกจากแฟ้ม');
   }
 
   /* ---------- ฉาก ---------- */
@@ -122,6 +116,7 @@
     move('rig', P.rigOpen, 900);
     await move('letter', P.drawn, 900, inOut, t => ({ z: arc(t) * 150, ry: arc(t) * 10, x: arc(t) * -10 * u }));
     await move('letter', P.tucked, 850, inOut, t => ({ rz: wave(t) * 1.2 }));
+    hit.focus({ preventScroll: true });
   }
   async function shut() {
     const u = poses().u;
@@ -131,53 +126,51 @@
     hit.focus({ preventScroll: true });
   }
 
-  let scene = 0;
   async function perform(...steps) {
     if ('busy' in body.dataset) return;
-    const id = ++scene;
     body.dataset.busy = '';
-    try { for (const step of steps) await step(); }
-    catch (e) { if (e.name !== 'AbortError') throw e; }     // ถูก "เริ่มใหม่" ยกเลิกกลางทาง
-    finally { if (id === scene) { delete body.dataset.busy; settle(); } }
-  }
-  async function restart() {
-    const id = ++scene;
-    [...live].forEach(a => a.cancel());
-    body.dataset.busy = '';
-    if (body.dataset.state !== 'desk' && !calm.matches) await stage.animate([{ opacity: 1 }, { opacity: 0 }], 260).finished;
-    if (id !== scene) return;
-    scrollTo(0, 0);
-    setState('desk'); settle();
-    body.classList.remove('intro'); void body.offsetWidth; body.classList.add('intro');
+    for (const step of steps) await step();
     delete body.dataset.busy;
-    perform(intro);
+    settle();
   }
   const intro = async () => {
     if (calm.matches) return;
-    const u = poses().u;
-    now.rig = { ...REST, y: -90 * u, rz: 4, s: 1.22 };
-    play(stage, [{ opacity: 0 }, { opacity: 0, offset: .55 }, { opacity: 1 }], 800);
+    now.rig = { ...REST, y: -90 * poses().u, rz: 4, s: 1.22 };
+    stage.animate([{ opacity: 0 }, { opacity: 0, offset: .55 }, { opacity: 1 }], 800);
     await wait(420);
     await move('rig', {}, 820, t => 1 - Math.abs((1 - t) ** 2.4 * Math.cos(t * 5)));
   };
+  settle();
+  document.fonts.ready.then(() => 'busy' in body.dataset ? fit() : settle());
+  const ready = perform(intro);
 
+  /* ---------- แตะของบนโต๊ะ ----------
+     แตะแฟ้ม = เปิด, แตะแฟ้มตอนอ่าน = เก็บจดหมาย, แตะโต๊ะ = เก็บทุกอย่างแล้วปิดแฟ้ม */
   const state = () => body.dataset.state;
-  paperBtn.onclick = () => state() === 'letter' ? perform(putBack) : perform(takeOut);
   const close = () => state() === 'letter' ? perform(putBack, shut) : state() === 'open' && perform(shut);
-  $('#close').onclick = close;
-  $('#restart').onclick = restart;
-  // รับคลิกที่ทั้งแฟ้ม ไม่ผูกกับ .hit เพราะฝาที่เผยออยู่ลอยมาบังปุ่มได้ (.hit มีไว้ให้คีย์บอร์ดและโปรแกรมอ่านจอ)
-  rig.onclick = e => {
+  // แตะจดหมายตอนกำลังเขียน = แสดงข้อความที่เหลือทันที
+  const finishWriting = () => $('.sheet').getAnimations({ subtree: true }).forEach(a => a.effect.getTiming().iterations === 1 && a.finish());
+
+  rig.onclick = async e => {
+    await ready;                                             // แตะเร็วกว่าฉากวางแฟ้มก็ไม่หาย
+    const paper = e.target.closest('.letter, .hit');
     if (state() === 'desk') perform(lift, takeOut);
-    else if (state() === 'open') perform(e.target.closest('.letter') ? takeOut : shut);
+    else if (state() === 'open') perform(paper ? takeOut : shut);
+    else if (!paper || e.target.closest('.tuck')) perform(putBack);
+    else finishWriting();
   };
+  $('.desk').onclick = close;
   addEventListener('keydown', e => e.key === 'Escape' && close());
   addEventListener('resize', () => 'busy' in body.dataset || settle());
 
-  document.querySelectorAll('.folder').forEach(f => f.onclick = () => {
+  // แฟ้มใบอื่นส่ายหน้า แล้วแฟ้มชมพูกระโดดเรียก
+  document.querySelectorAll('.folder').forEach(f => f.onclick = async () => {
+    await ready;
+    if (calm.matches || state() !== 'desk' || 'busy' in body.dataset) return;
     const r = +getComputedStyle(f).getPropertyValue('--r').replace('deg', '');
-    if (!calm.matches) f.animate([0, -2.5, 2, -1.2, 0].map(d => ({ transform: `rotate(${r + d}deg)` })), { duration: 480, easing: 'ease-out' });
-    toast('ยังไม่ใช่แฟ้มนี้นะ ลองเปิดแฟ้มสีชมพูดู');
+    f.animate([0, -2.5, 2, -1.2, 0].map(d => ({ transform: `rotate(${r + d}deg)` })), { duration: 480, easing: 'ease-out' });
+    const u = poses().u;
+    move('rig', {}, 700, inOut, t => ({ y: -Math.abs(wave(t)) * (1 - t) * 26 * u, rz: wave(t) * 1.8 }));
   });
 
   /* ---------- หัวใจลอย / ประกาย ---------- */
@@ -211,37 +204,8 @@
     const r = b.getBoundingClientRect(); hearts(r.left + r.width / 2, r.top + r.height * .4);
   });
 
-  $('.petals').innerHTML = Array.from({ length: 11 }, () => {
+  $('.petals').innerHTML = Array.from({ length: 7 }, () => {
     const t = rand(13, 23);
     return `<i style="--l:${rand(-5, 98)}%;--w:${rand(12, 23)}px;--t:${t}s;--d:-${rand(0, t)}s;--s:${rand(2.2, 4)}s;--dx:${rand(-60, 110)}px;--r:${rand(-260, 260)}deg"><svg><use href="#petal"/></svg></i>`;
   }).join('');
-
-  /* ---------- แชร์ / คัดลอก ---------- */
-  let toastTimer;
-  function toast(msg) {
-    toastEl.textContent = msg; toastEl.classList.add('on');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on'), 3200);
-  }
-  const url = location.href.split('#')[0];
-  async function copy(done) {
-    try { await navigator.clipboard.writeText(url); }
-    catch {                                                  // เบราว์เซอร์ในแอปแชตบางตัวไม่มี Clipboard API
-      const t = Object.assign(document.createElement('textarea'), { value: url, readOnly: true });
-      t.style.cssText = 'position:fixed;opacity:0'; body.append(t); t.select();
-      const ok = document.execCommand('copy'); t.remove();
-      if (!ok) return toast('คัดลอกอัตโนมัติไม่ได้ ลิงก์คือ ' + url);
-    }
-    toast(done);
-  }
-  $('#copy').onclick = () => copy('คัดลอกลิงก์แล้ว');
-  $('#share').onclick = async () => {
-    const fallback = () => copy('เครื่องนี้แชร์ตรงไม่ได้ คัดลอกลิงก์ให้แล้ว');
-    if (!navigator.share) return fallback();
-    try { await navigator.share({ title: document.title, text: 'มีแฟ้มหนึ่งอยากให้ลองเปิดดูนะ ♡', url }); }
-    catch (e) { if (e.name !== 'AbortError') fallback(); }
-  };
-
-  settle();
-  document.fonts.ready.then(() => 'busy' in body.dataset ? fit() : settle());
-  perform(intro);
 })();
